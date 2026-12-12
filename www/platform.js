@@ -61,9 +61,21 @@
   const LN = getPlugin('LocalNotifications');
   const notifier = LN && root.JournalNotify ? root.JournalNotify.create(LN, m => { if (logger) logger(m); }) : null;
 
+  // Автообновление: нативные методы Cronet-плагина (скачивание APK, установка) + проверка релизов на GitHub
+  const native = {
+    appInfo: () => P.appInfo(), downloadApk: o => P.downloadApk(o), installApk: () => P.installApk(), clearUpdates: () => P.clearUpdates(),
+    onProgress: cb => {
+      let h = null, gone = false;
+      Promise.resolve(P.addListener && P.addListener('updateProgress', cb)).then(x => { h = x; if (gone && h && h.remove) h.remove(); }).catch(() => {});
+      return () => { gone = true; if (h && h.remove) h.remove(); };
+    },
+  };
+  const updater = root.JournalUpdate ? root.JournalUpdate.create(transport, native) : null;
+
   root.JournalPlatform = {
     available: true,
     notifier,
+    updater,
     setLogger: fn => { logger = fn; },
     adapters: {
       transport, storage, secrets, files, openUrl,

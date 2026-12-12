@@ -83,6 +83,29 @@ if "cronet-embedded" not in src:
     anchor2 = 'versionName "1.0"'
     assert anchor2 in src, "не нашёл versionName"
     src = src.replace(anchor2, anchor2 + "\n        ndk { abiFilters 'arm64-v8a' }", 1)
+
+    # версия приложения берётся из package.json (в CI её ставит тег релиза); versionCode растёт вместе с версией
+    ver = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    parts = [int(x) for x in re.findall(r"\d+", ver)[:3]] + [0, 0, 0]
+    code = parts[0] * 10000 + parts[1] * 100 + parts[2]
+    src, n1 = re.subn(r'versionName "[^"]*"', f'versionName "{ver}"', src, count=1)
+    src, n2 = re.subn(r"versionCode \d+", f"versionCode {code}", src, count=1)
+    assert n1 and n2, "не нашёл versionName/versionCode"
+    print("версия:", ver, "code", code)
+
+    # постоянная подпись: без неё каждая сборка подписана новым debug-ключом и Android не ставит обновление поверх
+    sign = (
+        "\n    signingConfigs {\n        journal {\n"
+        "            storeFile file(System.getenv('KS_FILE') ?: \"${rootProject.projectDir}/../scripts/journal.keystore\")\n"
+        "            storePassword System.getenv('KS_PASS') ?: 'journal-app'\n"
+        "            keyAlias System.getenv('KS_ALIAS') ?: 'journal'\n"
+        "            keyPassword System.getenv('KS_PASS') ?: 'journal-app'\n"
+        "        }\n    }\n"
+    )
+    assert re.search(r"^android \{", src, re.M), "не нашёл блок android"
+    src = re.sub(r"^android \{", lambda m: "android {" + sign, src, count=1, flags=re.M)
+    assert "buildTypes {" in src, "не нашёл buildTypes"
+    src = src.replace("buildTypes {", "buildTypes {\n        debug { signingConfig signingConfigs.journal }", 1)
     bg.write_text(src, encoding="utf-8")
 
 # 4. FileProvider: разрешаем отдавать другим приложениям (просмотрщикам) файлы из filesDir/tasks
@@ -90,7 +113,7 @@ fp = ROOT / "android/app/src/main/res/xml/file_paths.xml"
 xml = fp.read_text(encoding="utf-8")
 if "files-path" not in xml:
     assert "</paths>" in xml, "не нашёл </paths> в file_paths.xml"
-    xml = xml.replace("</paths>", '    <files-path name="tasks" path="tasks/" />\n</paths>', 1)
+    xml = xml.replace("</paths>", '    <files-path name="tasks" path="tasks/" />\n    <files-path name="updates" path="updates/" />\n</paths>', 1)
     fp.write_text(xml, encoding="utf-8")
     print("file_paths.xml: добавлен files-path tasks/")
 
@@ -104,5 +127,14 @@ icon.write_text(
     '    <path android:fillColor="#FFFFFFFF" android:pathData="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.89,2 2,2zM18,16v-5c0,-3.07 -1.64,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.63,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"/>\n'
     '</vector>\n', encoding="utf-8")
 print("добавлена иконка уведомлений")
+
+# 6. Разрешение ставить обновления (APK, скачанный самим приложением)
+mf = ROOT / "android/app/src/main/AndroidManifest.xml"
+mt = mf.read_text(encoding="utf-8")
+if "REQUEST_INSTALL_PACKAGES" not in mt:
+    assert "<application" in mt, "не нашёл <application в манифесте"
+    mt = mt.replace("<application", '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application', 1)
+    mf.write_text(mt, encoding="utf-8")
+    print("манифест: добавлено REQUEST_INSTALL_PACKAGES")
 
 print("patched:", PKG_DIR)

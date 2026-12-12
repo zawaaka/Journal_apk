@@ -4,6 +4,9 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.os.Build;
+import android.provider.Settings;
 import android.net.Uri;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -25,6 +28,10 @@ import org.chromium.net.UrlResponseInfo;
 import org.json.JSONArray;
 
 import java.io.File;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
 import java.io.FileOutputStream;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
@@ -295,6 +302,117 @@ public class CronetPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("openFile: " + e);
         }
+    }
+
+    // ------------------------------------------------------------ обновление приложения (APK с GitHub Releases)
+
+    private File updatesDir() {
+        File d = new File(getContext().getFilesDir(), "updates");
+        if (!d.isDirectory()) d.mkdirs();
+        return d;
+    }
+
+    @PluginMethod
+    public void appInfo(PluginCall call) {
+        try {
+            PackageInfo pi = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            JSObject r = new JSObject();
+            r.put("versionName", pi.versionName);
+            r.put("versionCode", Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("appInfo: " + e);
+        }
+    }
+
+    /** Качает APK в filesDir/updates/Journal.apk, шлёт событие updateProgress {got,total}, проверяет sha256 (если передан). */
+    @PluginMethod
+    public void downloadApk(PluginCall call) {
+        final String url = call.getString("url");
+        final String shaWant = call.getString("sha256", "").toLowerCase(Locale.ROOT).replace("sha256:", "").trim();
+        if (url == null || !url.startsWith("https://github.com/")) { call.reject("недопустимая ссылка обновления"); return; }
+        new Thread(() -> {
+            File part = new File(updatesDir(), "Journal.apk.part"), out = new File(updatesDir(), "Journal.apk");
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(url).openConnection();
+                c.setInstanceFollowRedirects(true);
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("User-Agent", "Journal-updater");
+                if (c.getResponseCode() != 200) throw new Exception("сервер ответил " + c.getResponseCode());
+                long total = c.getContentLengthLong(), got = 0, lastEmit = 0;
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                byte[] head = new byte[2];
+                try (InputStream in = c.getInputStream(); FileOutputStream o = new FileOutputStream(part)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        if (got == 0 && n >= 2) { head[0] = buf[0]; head[1] = buf[1]; }
+                        o.write(buf, 0, n);
+                        md.update(buf, 0, n);
+                        got += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastEmit > 250) {
+                            lastEmit = now;
+                            JSObject ev = new JSObject();
+                            ev.put("got", got);
+                            ev.put("total", total);
+                            notifyListeners("updateProgress", ev);
+                        }
+                    }
+                }
+                if (got < 1_000_000 || (total > 0 && got != total) || head[0] != 'P' || head[1] != 'K') throw new Exception("файл повреждён или скачался не полностью");
+                StringBuilder hex = new StringBuilder();
+                for (byte b : md.digest()) hex.append(String.format("%02x", b));
+                if (!shaWant.isEmpty() && !hex.toString().equals(shaWant)) throw new Exception("контрольная сумма не совпала");
+                if (out.exists()) out.delete();
+                if (!part.renameTo(out)) throw new Exception("не удалось сохранить файл");
+                JSObject r = new JSObject();
+                r.put("path", out.getAbsolutePath());
+                r.put("size", got);
+                call.resolve(r);
+            } catch (Exception e) {
+                part.delete();
+                call.reject("Не вышло скачать: " + e.getMessage());
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
+    }
+
+    /** Открывает системный установщик. Если у приложения нет права ставить пакеты, ведёт в нужный экран настроек. */
+    @PluginMethod
+    public void installApk(PluginCall call) {
+        try {
+            File f = new File(updatesDir(), "Journal.apk");
+            if (!f.isFile()) { call.reject("файл обновления не найден"); return; }
+            JSObject r = new JSObject();
+            if (Build.VERSION.SDK_INT >= 26 && !getContext().getPackageManager().canRequestPackageInstalls()) {
+                Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getContext().getPackageName()));
+                s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(s);
+                r.put("needPermission", true);
+                call.resolve(r);
+                return;
+            }
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            r.put("started", true);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("installApk: " + e);
+        }
+    }
+
+    @PluginMethod
+    public void clearUpdates(PluginCall call) {
+        File[] fs = updatesDir().listFiles();
+        if (fs != null) for (File x : fs) x.delete();
+        call.resolve();
     }
 
     @PluginMethod

@@ -1,6 +1,6 @@
 {
   "name": "journal-mobile-test",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
   "dependencies": {
     "@capacitor/android": "9.2.0",

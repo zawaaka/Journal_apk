@@ -9,6 +9,7 @@
 <script src="core.js"></script>
 <script src="bridge.js"></script>
 <script src="notify.js"></script>
+<script src="update.js"></script>
 <script src="platform.js"></script>
 <style>
   :root { color-scheme: dark;
@@ -120,6 +121,10 @@
   .sw.on { background:var(--acc); } .sw.on::after { transform:translateX(22px); }
   .seg { display:flex; background:#0b0c17; border-radius:12px; padding:3px; gap:2px; }
   .seg button { min-height:36px; padding:0 12px; border-radius:10px; background:transparent; color:var(--dim); font-size:13px; } .seg button.on { background:var(--s3); color:var(--txt); }
+  [hidden] { display:none !important; }
+  .upd { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; text-align:left; border-radius:18px; padding:12px 16px; margin-bottom:12px; background:linear-gradient(135deg, #9db9ff2e, #c4a1ff2e); border:1px solid #9db9ff66; color:var(--txt); font-weight:400; min-height:0; }
+  .upd b { display:block; font-weight:700; } .upd small { color:var(--dim); font-size:12px; } .upd svg { color:var(--acc); }
+  .prog { height:8px; border-radius:4px; background:var(--s3); overflow:hidden; margin-top:14px; } .prog i { display:block; height:100%; width:0; background:linear-gradient(90deg, var(--acc), var(--acc2)); transition:width .25s; }
   pre { margin:0; white-space:pre-wrap; word-break:break-word; font:11px/1.5 ui-monospace, monospace; color:#b9bbd8; max-height:50vh; overflow:auto; }
 
   /* навигация: плавающая панель */
@@ -156,7 +161,7 @@ const pad = n => String(n).padStart(2, '0');
 const DAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
-let lastHTML = '';
+let lastHTML = '', UPD = null, updBusy = false, APPVER = '';
 let B = null, S = null, tab = 'tasks', loggedIn = false, user = '', busy = false, LOG = '';
 
 // ---------------------------------------------------------------- мелочи интерфейса
@@ -275,10 +280,14 @@ function fold(key, title, count, inner) {
   return `<details class="fold" data-k="${key}" ${FOLDS.has(key) ? 'open' : ''}><summary>${ic('chev', 's')}${title} <b style="font-weight:600">${count}</b></summary>${inner}</details>`;
 }
 
+function updBanner() {
+  return UPD ? `<button class="upd" data-act="updopen"><span><b>Доступна версия ${esc(UPD.version)}</b><small>Нажми, чтобы обновить приложение</small></span>${ic('chev')}</button>` : '';
+}
+
 function tasksView() {
   const D = S.data, cur = [...(D.new || [])].sort((a, b) => (a.deadline || '9').localeCompare(b.deadline || '9'));
   const exp = [...(D.expired || [])].sort((a, b) => (b.deadline || '').localeCompare(a.deadline || ''));
-  let h = '';
+  let h = updBanner();
   const nl = nextLesson();
   if (nl) {
     const st = lessonAt(nl, nl.start), now = new Date(), going = st <= now, ms = st - now;
@@ -349,6 +358,13 @@ function moreView() {
       ${on ? `<div class="set"><div class="title" style="margin:0">О паре за</div>
         <div class="seg">${[5, 15, 30, 60].map(v => `<button data-act="remind" data-v="${v}" class="${v === rm ? 'on' : ''}">${v} мин</button>`).join('')}</div></div>
       <div class="set"><div class="sub">Дедлайны: накануне и в день сдачи в 09:00</div><button class="sm ghost" data-act="testnotify">${ic('bell', 's')}Проверить</button></div>` : ''}
+    </div>
+    <h2>Приложение</h2>
+    <div class="card">
+      <div class="set"><div><div class="title" style="margin:0">Версия ${esc(APPVER || '—')}</div><div class="sub">${UPD ? 'Доступна новая: ' + esc(UPD.version) : 'Обновления берутся с GitHub'}</div></div>
+        <button class="sm ${UPD ? 'pri' : ''}" data-act="${UPD ? 'updopen' : 'updcheck'}" ${updBusy ? 'disabled' : ''}>${UPD ? 'Обновить' : updBusy ? 'Проверяю…' : 'Проверить'}</button></div>
+      <div class="set"><div><div class="title" style="margin:0">Проверять при запуске</div><div class="sub">Не чаще раза в 6 часов</div></div>
+        <button class="sw${st.auto_update !== false ? ' on' : ''}" data-act="togupd" role="switch" aria-checked="${st.auto_update !== false}" aria-label="Автопроверка обновлений"></button></div>
     </div>
     ${fold('log', 'Журнал ошибок', '', `<div class="card"><pre id="log">${esc(LOG || '— пусто —')}</pre><div class="actions"><button class="sm" data-act="copylog">Скопировать</button></div></div>`)}
     <div class="sub" style="text-align:center;margin-top:18px;font-size:12px">Тестовая сборка · часть функций ещё не перенесена</div>`;
@@ -457,6 +473,48 @@ function showSubmitted(r) {
   };
 }
 
+async function checkUpdate(manual) {
+  const u = window.JournalPlatform && window.JournalPlatform.updater;
+  if (!u || !u.enabled) { if (manual) toast({ ok: false, msg: 'Автообновление недоступно в этой сборке' }); return; }
+  if (updBusy) return;
+  updBusy = true; if (manual) render();
+  let r;
+  try { r = await u.check(); } finally { updBusy = false; }
+  B.store.settings.upd_ts = Date.now() / 1000; B.store.save();
+  if (r.ok) UPD = r.new ? r : null;
+  if (manual) toast(r.ok ? { ok: true, msg: r.new ? 'Найдена версия ' + r.version : 'У тебя последняя версия' } : { ok: false, msg: r.msg });
+  render();
+}
+
+function openUpdate() {
+  const u = window.JournalPlatform.updater, rel = UPD; if (!rel) return;
+  let have = false;
+  const notes = rel.notes.slice(0, 700);
+  openModal(`<div class="back" id="mb"><div class="sheet"><h3 style="margin:0 0 4px">Версия ${esc(rel.version)}</h3>
+    <div class="sub">Сейчас ${esc(rel.current)}${rel.size ? ' · ' + sizeText(rel.size) : ''}</div>
+    ${notes ? `<div class="cmt" style="white-space:pre-wrap;margin:12px 0 0">${esc(notes)}</div>` : ''}
+    <div class="prog" id="uprog" hidden><i id="upbar"></i></div>
+    <div class="msg" id="umsg">Данные и вход сохранятся. Файл проверяется контрольной суммой.</div>
+    <div class="actions"><button id="ucancel">Позже</button><button class="pri" id="ugo">Скачать и установить</button></div></div></div>`);
+  const msg = (t, bad) => { const e = $('#umsg'); e.textContent = t; e.className = 'msg' + (bad ? ' bad' : ''); };
+  const go = $('#ugo'), cancel = $('#ucancel');
+  $('#mb').onclick = e => { if (e.target.id === 'mb' && !go.disabled) closeModal(); };
+  cancel.onclick = () => { if (!go.disabled) closeModal(); };
+  go.onclick = async () => {
+    go.disabled = cancel.disabled = true;
+    let r;
+    if (have) { msg('Открываю установщик…'); r = await u.installDownloaded(); }
+    else {
+      $('#uprog').hidden = false; msg('Скачиваю…'); go.textContent = 'Скачиваю…';
+      r = await u.install(rel, e => { if (e && e.total) { $('#upbar').style.width = Math.min(100, e.got / e.total * 100) + '%'; msg(`Скачиваю… ${sizeText(e.got)} из ${sizeText(e.total)}`); } });
+    }
+    go.disabled = cancel.disabled = false;
+    if (!r.ok) { go.textContent = have ? 'Установить' : 'Повторить'; msg(r.msg || 'Не получилось', true); return; }
+    have = true; go.textContent = 'Установить ещё раз'; $('#upbar').style.width = '100%';
+    msg(r.needPermission ? 'Разреши этому приложению ставить обновления, вернись назад и нажми «Установить».' : 'Открылся установщик Android: подтверди обновление.');
+  };
+}
+
 async function loadLog() { LOG = await B.get_log(); if (tab === 'more') render(); }
 
 function copyText(t) {
@@ -478,6 +536,9 @@ document.addEventListener('click', async e => {
   const a = b.dataset.act;
   if (a === 'tognotify') { S = await B.set_settings({ notify: !(S.settings.notify !== false) }); render(); return; }
   if (a === 'remind') { S = await B.set_settings({ remind_min: +b.dataset.v }); render(); return; }
+  if (a === 'updopen') return openUpdate();
+  if (a === 'updcheck') return checkUpdate(true);
+  if (a === 'togupd') { S = await B.set_settings({ auto_update: !(S.settings.auto_update !== false) }); render(); return; }
   if (a === 'testnotify') {
     const nt = window.JournalPlatform && window.JournalPlatform.notifier;
     if (!nt) return toast({ ok: false, msg: 'Уведомления недоступны в этой сборке' });
@@ -513,6 +574,12 @@ setInterval(() => {   // раз в минуту обновляем «через 
     const st = await B.status(); loggedIn = st.logged_in; user = st.user;
     S = await B.get_state();
     render();
+    const upd = window.JournalPlatform.updater;
+    if (upd && upd.enabled) upd.current().then(v => { APPVER = v; if (tab === 'more') render(); });
+    setTimeout(() => {   // автопроверка обновлений: не чаще раза в 6 часов, после стартовой синхронизации
+      const st = S.settings || {};
+      if (window.JournalUpdate && st.auto_update !== false && Date.now() / 1000 - (st.upd_ts || 0) > JournalUpdate.CHECK_EVERY) checkUpdate(false);
+    }, 4000);
     if (loggedIn) setTimeout(refresh, 700);   // даём экрану нарисоваться и поскроллиться без фоновой работы
   } catch (e) { fatal('Не удалось запустить: ' + (e && e.message || e)); }
 })();
