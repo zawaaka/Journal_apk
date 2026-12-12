@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Тест входа</title>
+<script src="capacitor.js"></script>
 <style>
   :root { color-scheme: dark; --bg:#14141c; --card:#1e1e29; --line:#33334a; --txt:#ececf4; --dim:#9a9ab4; --acc:#9db9ff; --ok:#5eead4; --bad:#ff8fa3; }
   * { box-sizing: border-box; }
@@ -45,7 +46,20 @@
 
 <script>
 const BASE = 'https://journalka.top-academy.ru';
-const Cronet = window.Capacitor && Capacitor.registerPlugin ? Capacitor.registerPlugin('Cronet') : null;
+// Подключаем нативный плагин: сначала штатным способом, потом запасными
+function getCronet() {
+  const C = window.Capacitor;
+  const reg = (window.capacitorExports && capacitorExports.registerPlugin) || (C && C.registerPlugin);
+  if (reg) return reg('Cronet');
+  if (C && C.Plugins && C.Plugins.Cronet) return C.Plugins.Cronet;
+  if (C && C.nativePromise) return {
+    request: o => C.nativePromise('Cronet', 'request', o),
+    clearCookies: () => C.nativePromise('Cronet', 'clearCookies', {}),
+  };
+  return null;
+}
+const Cronet = getCronet();
+const why = () => `Capacitor: ${window.Capacitor ? 'есть' : 'нет'}, registerPlugin: ${(window.capacitorExports && capacitorExports.registerPlugin) || (window.Capacitor && Capacitor.registerPlugin) ? 'есть' : 'нет'}, нативная платформа: ${window.Capacitor && Capacitor.isNativePlatform ? Capacitor.isNativePlatform() : '?'}`;
 const $ = s => document.querySelector(s);
 
 // те же заголовки, что выставляет core.py на сессию
@@ -78,7 +92,7 @@ function describe(step, r) {
 async function run() {
   lines = []; $('#res').classList.remove('hide'); verdict(true, 'Проверяю…'); $('#verdict').className = '';
   const user = $('#u').value.trim(), pwd = $('#p').value;
-  if (!Cronet) { verdict(false, 'Плагин Cronet не найден'); return; }
+  if (!Cronet) { log(why()); verdict(false, 'Плагин Cronet не найден'); return; }
   if (!user || !pwd) { verdict(false, 'Введи логин и пароль'); return; }
   await Cronet.clearCookies();
 
@@ -119,6 +133,7 @@ async function run() {
 // Необязательно: что видит сервер на другой стороне (JA3/JA4 и HTTP/2-отпечаток). Для сравнения с Chrome на этом же телефоне.
 async function fingerprint() {
   lines = []; $('#res').classList.remove('hide'); verdict(true, 'Запрашиваю отпечаток…'); $('#verdict').className = '';
+  if (!Cronet) { log(why()); verdict(false, 'Плагин Cronet не найден'); return; }
   try {
     const r = await Cronet.request({ url: 'https://tls.peet.ws/api/all', method: 'GET', headers: { accept: 'application/json' } });
     const j = JSON.parse(r.body), t = j.tls || {}, h2 = j.http2 || {};
