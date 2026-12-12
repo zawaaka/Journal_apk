@@ -1,13 +1,51 @@
 """Запускается после `npx cap add android`: подключает Cronet и наш плагин к сгенерированному проекту."""
 import json
 import re
-import shutil
+import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_ID = json.loads((ROOT / "capacitor.config.json").read_text(encoding="utf-8"))["appId"]
 PKG_DIR = ROOT / "android/app/src/main/java" / Path(*APP_ID.split("."))
-CRONET = "org.chromium.net:cronet-embedded:119.6045.31"
+CRONET_VER = "119.6045.31"
+CRONET = f"org.chromium.net:cronet-embedded:{CRONET_VER}"
+MAVENS = ["https://repo1.maven.org/maven2", "https://dl.google.com/android/maven2"]
+
+# cronet-api и cronet-common объявляют то же пространство имён, что и cronet-embedded (org.chromium.net),
+# а Android Gradle Plugin 9 такое не допускает. Скачиваем их и меняем package в манифесте.
+RENAMED = {"cronet-api": "org.chromium.net.api", "cronet-common": "org.chromium.net.common"}
+
+
+def fetch(artifact):
+    last = None
+    for base in MAVENS:
+        url = f"{base}/org/chromium/net/{artifact}/{CRONET_VER}/{artifact}-{CRONET_VER}.aar"
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                print("скачан:", url)
+                return r.read()
+        except Exception as e:  # пробуем следующий репозиторий
+            last = e
+            print("не вышло:", url, e)
+    raise SystemExit(f"не удалось скачать {artifact}: {last}")
+
+
+def rename_namespace(artifact, new_pkg, dest):
+    src = ROOT / "android/app/libs" / f"{artifact}-orig.aar"
+    src.write_bytes(fetch(artifact))
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "AndroidManifest.xml":
+                text = data.decode("utf-8")
+                m = re.search(r'package="([^"]*)"', text)
+                print(f"{artifact}: package {m.group(1) if m else 'НЕ НАЙДЕН'} -> {new_pkg}")
+                assert m, f"в манифесте {artifact} нет package"
+                text = text.replace(m.group(0), f'package="{new_pkg}"', 1)
+                data = text.encode("utf-8")
+            zout.writestr(item, data)
+    src.unlink()
 
 # 1. плагин
 plugin = (ROOT / "native/CronetPlugin.java").read_text(encoding="utf-8")
@@ -23,13 +61,25 @@ if "registerPlugin(CronetPlugin.class)" not in src:
     assert new != src, "не нашёл super.onCreate в MainActivity"
     ma.write_text(new, encoding="utf-8")
 
-# 3. зависимость Cronet и только arm64 (почти все телефоны; APK вдвое легче)
+# 3. зависимости Cronet и только arm64 (почти все телефоны; APK вдвое легче)
+libs = ROOT / "android/app/libs"
+libs.mkdir(parents=True, exist_ok=True)
+for art, pkg in RENAMED.items():
+    rename_namespace(art, pkg, libs / f"{art}-ns.aar")
+
 bg = ROOT / "android/app/build.gradle"
 src = bg.read_text(encoding="utf-8")
 if "cronet-embedded" not in src:
     anchor = "implementation project(':capacitor-android')"
     assert anchor in src, "не нашёл зависимость capacitor-android"
-    src = src.replace(anchor, anchor + f"\n    implementation \"{CRONET}\"", 1)
+    deps = (
+        f"\n    implementation(\"{CRONET}\") {{"
+        "\n        exclude group: 'org.chromium.net', module: 'cronet-api'"
+        "\n        exclude group: 'org.chromium.net', module: 'cronet-common'"
+        "\n    }"
+        "\n    implementation files('libs/cronet-api-ns.aar', 'libs/cronet-common-ns.aar')"
+    )
+    src = src.replace(anchor, anchor + deps, 1)
     anchor2 = 'versionName "1.0"'
     assert anchor2 in src, "не нашёл versionName"
     src = src.replace(anchor2, anchor2 + "\n        ndk { abiFilters 'arm64-v8a' }", 1)
