@@ -1,5 +1,16 @@
 package app.journalka.test;
 
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.webkit.MimeTypeMap;
+
+import androidx.core.content.FileProvider;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -13,6 +24,13 @@ import org.chromium.net.UrlRequest;
 import org.chromium.net.UrlResponseInfo;
 import org.json.JSONArray;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.nio.ByteBuffer;
@@ -73,10 +91,12 @@ public class CronetPlugin extends Plugin {
             String method = call.getString("method", "GET").toUpperCase(Locale.ROOT);
             JSObject headers = call.getObject("headers", new JSObject());
             String body = call.getString("body");
+            String bodyBase64 = call.getString("bodyBase64");
+            boolean binaryResponse = "base64".equals(call.getString("responseType", "text"));
             int timeoutMs = call.getInt("timeoutMs", 30000);
-            int maxBody = call.getInt("maxBody", 262144);
+            int maxBody = call.getInt("maxBody", binaryResponse ? 52428800 : 262144);
 
-            Cb cb = new Cb(call, maxBody);
+            Cb cb = new Cb(call, maxBody, binaryResponse);
             UrlRequest.Builder b = engine.newUrlRequestBuilder(url, cb, executor);
             b.setHttpMethod(method);
 
@@ -89,7 +109,10 @@ public class CronetPlugin extends Plugin {
             String cookie = cookieHeader(url);
             if (cookie != null) b.addHeader("Cookie", cookie);
 
-            if (body != null) {
+            if (bodyBase64 != null) {
+                byte[] raw = java.util.Base64.getDecoder().decode(bodyBase64);
+                b.setUploadDataProvider(UploadDataProviders.create(raw), executor);
+            } else if (body != null) {
                 b.setUploadDataProvider(UploadDataProviders.create(body.getBytes(StandardCharsets.UTF_8)), executor);
             }
 
@@ -102,6 +125,198 @@ public class CronetPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("request setup failed: " + e);
         }
+    }
+
+    // ------------------------------------------------------------ хранилище ключ/значение
+
+    private SharedPreferences kv() {
+        return getContext().getSharedPreferences("journal_kv", Context.MODE_PRIVATE);
+    }
+
+    @PluginMethod
+    public void kvGet(PluginCall call) {
+        String key = call.getString("key");
+        if (key == null) { call.reject("key is required"); return; }
+        JSObject r = new JSObject();
+        r.put("value", kv().getString(key, null));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void kvSet(PluginCall call) {
+        String key = call.getString("key");
+        String value = call.getString("value");
+        if (key == null || value == null) { call.reject("key and value are required"); return; }
+        if (!kv().edit().putString(key, value).commit()) { call.reject("не удалось записать"); return; }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void kvRemove(PluginCall call) {
+        String key = call.getString("key");
+        if (key == null) { call.reject("key is required"); return; }
+        kv().edit().remove(key).commit();
+        call.resolve();
+    }
+
+    // ------------------------------------------------------------ пароль под защитой Android Keystore (AES-GCM)
+
+    private static final String KS = "AndroidKeyStore";
+    private static final String KEY_ALIAS = "journal_secret_key";
+
+    private SharedPreferences secrets() {
+        return getContext().getSharedPreferences("journal_secrets", Context.MODE_PRIVATE);
+    }
+
+    private SecretKey secretKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance(KS);
+        ks.load(null);
+        if (!ks.containsAlias(KEY_ALIAS)) {
+            KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KS);
+            g.init(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build());
+            return g.generateKey();
+        }
+        return (SecretKey) ks.getKey(KEY_ALIAS, null);
+    }
+
+    @PluginMethod
+    public void secretSet(PluginCall call) {
+        String name = call.getString("name");
+        String value = call.getString("value");
+        if (name == null || value == null) { call.reject("name and value are required"); return; }
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, secretKey());
+            byte[] ct = c.doFinal(value.getBytes(StandardCharsets.UTF_8));
+            java.util.Base64.Encoder enc = java.util.Base64.getEncoder();
+            String packed = enc.encodeToString(c.getIV()) + ":" + enc.encodeToString(ct);
+            if (!secrets().edit().putString("s:" + name, packed).commit()) { call.reject("не удалось записать"); return; }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("secretSet: " + e);
+        }
+    }
+
+    @PluginMethod
+    public void secretGet(PluginCall call) {
+        String name = call.getString("name");
+        if (name == null) { call.reject("name is required"); return; }
+        JSObject r = new JSObject();
+        String packed = secrets().getString("s:" + name, null);
+        if (packed != null) {
+            try {
+                String[] parts = packed.split(":");
+                java.util.Base64.Decoder dec = java.util.Base64.getDecoder();
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.DECRYPT_MODE, secretKey(), new GCMParameterSpec(128, dec.decode(parts[0])));
+                r.put("value", new String(c.doFinal(dec.decode(parts[1])), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                // ключ пропал (восстановление из резервной копии, смена экрана блокировки): просто просим войти заново
+                secrets().edit().remove("s:" + name).commit();
+            }
+        }
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void secretRemove(PluginCall call) {
+        String name = call.getString("name");
+        if (name == null) { call.reject("name is required"); return; }
+        secrets().edit().remove("s:" + name).commit();
+        call.resolve();
+    }
+
+    // ------------------------------------------------------------ файлы заданий и ссылки
+
+    private static String safeName(String s, String fallback) {
+        String n = (s == null ? "" : s).replaceAll("[^\\p{L}\\p{N}._ -]", "_").trim();
+        if (n.length() > 120) n = n.substring(n.length() - 120);
+        if (n.isEmpty() || n.matches("\\.+")) n = fallback;
+        return n;
+    }
+
+    private File tasksRoot() {
+        return new File(getContext().getFilesDir(), "tasks");
+    }
+
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        String tid = call.getString("tid");
+        String name = call.getString("name");
+        String b64 = call.getString("base64");
+        if (b64 == null) { call.reject("base64 is required"); return; }
+        try {
+            File dir = new File(tasksRoot(), safeName(tid, "task"));
+            if (!dir.isDirectory() && !dir.mkdirs()) { call.reject("не удалось создать папку"); return; }
+            File f = new File(dir, safeName(name, "file"));
+            byte[] data = java.util.Base64.getDecoder().decode(b64);
+            try (FileOutputStream o = new FileOutputStream(f)) {
+                o.write(data);
+            }
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+            JSObject r = new JSObject();
+            r.put("path", f.getAbsolutePath());
+            r.put("uri", uri.toString());
+            r.put("size", data.length);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("saveFile: " + e);
+        }
+    }
+
+    @PluginMethod
+    public void openFile(PluginCall call) {
+        String path = call.getString("path");
+        String name = call.getString("name", "");
+        if (path == null) { call.reject("path is required"); return; }
+        try {
+            File f = new File(path).getCanonicalFile();
+            String root = tasksRoot().getCanonicalPath() + File.separator;
+            if (!f.getPath().startsWith(root) || !f.isFile()) { call.reject("файл не найден"); return; }
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+            String base = name.isEmpty() ? f.getName() : name;
+            int dot = base.lastIndexOf('.');
+            String mime = dot >= 0 ? MimeTypeMap.getSingleton().getMimeTypeFromExtension(base.substring(dot + 1).toLowerCase(Locale.ROOT)) : null;
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, mime != null ? mime : "*/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            JSObject r = new JSObject();
+            try {
+                getContext().startActivity(i);
+                r.put("opened", true);
+            } catch (ActivityNotFoundException e) {
+                r.put("opened", false);
+            }
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("openFile: " + e);
+        }
+    }
+
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) {
+            call.reject("нужна ссылка http(s)");
+            return;
+        }
+        JSObject r = new JSObject();
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            r.put("opened", true);
+        } catch (ActivityNotFoundException e) {
+            r.put("opened", false);
+        } catch (Exception e) {
+            call.reject("openUrl: " + e);
+            return;
+        }
+        call.resolve(r);
     }
 
     // ------------------------------------------------------------ куки
@@ -159,6 +374,7 @@ public class CronetPlugin extends Plugin {
     private class Cb extends UrlRequest.Callback {
         final PluginCall call;
         final int maxBody;
+        final boolean binary;
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
         final AtomicBoolean timedOut = new AtomicBoolean(false);
         final List<String> cookieNames = new ArrayList<>();
@@ -166,9 +382,10 @@ public class CronetPlugin extends Plugin {
         long total = 0;
         int redirects = 0;
 
-        Cb(PluginCall call, int maxBody) {
+        Cb(PluginCall call, int maxBody, boolean binary) {
             this.call = call;
             this.maxBody = maxBody;
+            this.binary = binary;
         }
 
         private void stopTimer() {
@@ -223,7 +440,13 @@ public class CronetPlugin extends Plugin {
             }
             res.put("headers", hs);
             res.put("setCookieNames", new JSONArray(cookieNames));
-            res.put("body", new String(out.toByteArray(), StandardCharsets.UTF_8));
+            if (binary) {
+                res.put("body", java.util.Base64.getEncoder().encodeToString(out.toByteArray()));
+                res.put("bodyEncoding", "base64");
+            } else {
+                res.put("body", new String(out.toByteArray(), StandardCharsets.UTF_8));
+                res.put("bodyEncoding", "utf8");
+            }
             res.put("bodyBytes", total);
             res.put("truncated", total > out.size());
             call.resolve(res);

@@ -85,4 +85,13 @@ if "cronet-embedded" not in src:
     src = src.replace(anchor2, anchor2 + "\n        ndk { abiFilters 'arm64-v8a' }", 1)
     bg.write_text(src, encoding="utf-8")
 
+# 4. FileProvider: разрешаем отдавать другим приложениям (просмотрщикам) файлы из filesDir/tasks
+fp = ROOT / "android/app/src/main/res/xml/file_paths.xml"
+xml = fp.read_text(encoding="utf-8")
+if "files-path" not in xml:
+    assert "</paths>" in xml, "не нашёл </paths> в file_paths.xml"
+    xml = xml.replace("</paths>", '    <files-path name="tasks" path="tasks/" />\n</paths>', 1)
+    fp.write_text(xml, encoding="utf-8")
+    print("file_paths.xml: добавлен files-path tasks/")
+
 print("patched:", PKG_DIR)
