@@ -19,7 +19,9 @@
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html { background:var(--bg); }
   body { margin:0; color:var(--txt); font:15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric:tabular-nums;
-    background:radial-gradient(120% 60% at 85% -10%, #2a2552 0%, transparent 60%), radial-gradient(90% 50% at -10% 20%, #172a4a 0%, transparent 55%), var(--bg); background-attachment:fixed; min-height:100vh; }
+    background:var(--bg); min-height:100vh; }
+  body::before { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; transform:translateZ(0);
+    background:radial-gradient(120% 60% at 85% -10%, #2a2552 0%, transparent 60%), radial-gradient(90% 50% at -10% 20%, #172a4a 0%, transparent 55%); }
   #app { padding:var(--sat) 16px 120px; max-width:640px; margin:0 auto; }
   svg.i { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; flex:none; }
   svg.i.s { width:18px; height:18px; }
@@ -38,7 +40,7 @@
   h2.hot { color:var(--warn); } h2.hot b { background:#3a3017; color:var(--warn); }
 
   /* кнопки и поля */
-  button { font:inherit; border:0; border-radius:14px; padding:0 16px; min-height:46px; background:var(--s2); color:var(--txt); font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+  button { touch-action:manipulation; font:inherit; border:0; border-radius:14px; padding:0 16px; min-height:46px; background:var(--s2); color:var(--txt); font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
   button:active { transform:scale(.97); }
   button.pri { background:linear-gradient(135deg, var(--acc), #b4a7ff); color:#0d1022; }
   button.danger { background:#4a2432; color:#ffc2cf; }
@@ -57,10 +59,9 @@
   .mini { display:inline-block; font-size:11px; font-weight:600; color:var(--ok); background:#5eead41a; border-radius:8px; padding:1px 7px; margin-left:6px; }
 
   /* главная карточка: самое срочное задание */
-  .hero { position:relative; border-radius:26px; padding:20px 20px 18px; margin-bottom:6px; overflow:hidden;
-    background:linear-gradient(160deg, #262857 0%, #1a1b36 70%); border:1px solid #3a3d73; box-shadow:0 18px 40px -22px #7a8cff88; }
-  .hero::before { content:""; position:absolute; right:-60px; top:-60px; width:200px; height:200px; border-radius:50%; background:var(--hc, var(--acc)); opacity:.09; filter:blur(24px); }
-  .hero.warn { --hc:var(--warn); } .hero.bad { --hc:var(--bad); border-color:#7a3a52; background:linear-gradient(160deg, #3a2040 0%, #1a1b36 70%); box-shadow:0 18px 40px -22px #ff7a9388; }
+  .hero { position:relative; border-radius:26px; padding:20px 20px 18px; margin-bottom:6px; 
+    background:radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--hc, var(--acc)) 20%, transparent) 0%, transparent 55%), linear-gradient(160deg, #262857 0%, #1a1b36 70%); border:1px solid #3a3d73; }
+  .hero.warn { --hc:var(--warn); } .hero.bad { --hc:var(--bad); border-color:#7a3a52; }
   .hero .when { font-size:14px; font-weight:700; color:var(--hc, var(--acc)); }
   .hero .ht { font-size:22px; line-height:1.2; font-weight:800; letter-spacing:-.02em; margin:8px 0 6px; word-break:break-word; position:relative; }
   .hero .actions { position:relative; margin-top:16px; } .hero .actions button { min-height:50px; }
@@ -68,15 +69,16 @@
 
   /* строки заданий */
   .tasks { background:var(--s1); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; }
-  .trow { display:grid; grid-template-columns:4px 1fr auto; gap:12px; align-items:center; padding:13px 14px 13px 0; border-top:1px solid var(--line); cursor:pointer; }
+  .trow { display:grid; grid-template-columns:4px 1fr auto; gap:0 12px; align-items:center; padding:13px 14px 13px 0; border-top:1px solid var(--line); cursor:pointer; }
   .trow:first-child { border-top:0; }
   .trow .bar { align-self:stretch; border-radius:0 4px 4px 0; opacity:.9; }
   .trow .rt { font-weight:600; word-break:break-word; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .trow .rs { color:var(--mut); font-size:12px; margin-top:2px; }
   .trow .rd { font-size:13px; color:var(--dim); text-align:right; white-space:nowrap; font-weight:600; }
   .trow .rd.warn { color:var(--warn); } .trow .rd.bad { color:var(--bad); }
-  .trow .ra { grid-column:2 / 4; display:none; gap:8px; margin-top:4px; padding-right:14px; }
-  .trow.open .ra { display:flex; } .trow .ra button { flex:1; }
+  .trow .ra { grid-column:2 / 4; display:grid; grid-template-rows:0fr; transition:grid-template-rows .2s ease; }
+  .trow.open .ra { grid-template-rows:1fr; }
+  .trow .ri { overflow:hidden; min-height:0; display:flex; gap:8px; padding-right:14px; } .trow.open .ri { padding-top:12px; } .trow .ri button { flex:1; }
   .trow.dim .rt { color:var(--dim); font-weight:500; }
   .fold { margin-top:22px; }
   .fold summary { list-style:none; cursor:pointer; color:var(--mut); font-size:13px; font-weight:600; padding:10px 4px; display:flex; align-items:center; gap:8px; }
@@ -122,7 +124,7 @@
 
   /* навигация: плавающая панель */
   nav { position:fixed; left:12px; right:12px; bottom:max(env(safe-area-inset-bottom, 0px), 12px); max-width:420px; margin:0 auto; display:flex; gap:4px; padding:6px;
-    background:#171830e6; border:1px solid #34376099; border-radius:26px; backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); box-shadow:0 14px 34px -10px #000c; z-index:10; }
+    background:#171830; border:1px solid #343760; border-radius:26px; box-shadow:0 8px 20px -8px #000; z-index:10; transform:translateZ(0); }
   nav button { flex:1; background:transparent; border-radius:20px; min-height:54px; color:var(--mut); font-size:11px; font-weight:600; flex-direction:column; gap:3px; padding:0; position:relative; }
   nav button.on { background:#9db9ff1f; color:var(--acc); }
   nav .bdg { position:absolute; top:5px; left:calc(50% + 6px); min-width:18px; height:18px; border-radius:9px; background:var(--bad); color:#fff; font-size:11px; display:grid; place-items:center; padding:0 5px; font-weight:700; }
@@ -154,6 +156,7 @@ const pad = n => String(n).padStart(2, '0');
 const DAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
+let lastHTML = '';
 let B = null, S = null, tab = 'tasks', loggedIn = false, user = '', busy = false, LOG = '';
 
 // ---------------------------------------------------------------- мелочи интерфейса
@@ -265,7 +268,7 @@ function taskRows(list, dim) {
       <i class="bar" style="background:${esc(tagColor(t.subject))}"></i>
       <div><div class="rt">${esc(t.title)}</div><div class="rs">${esc(t.subject)}${work ? ' · в работе' : ''}</div></div>
       <div class="rd ${d.cls}">${esc(d.short)}</div>
-      <div class="ra">${taskActions(t)}</div></div>`;
+      <div class="ra"><div class="ri">${taskActions(t)}</div></div></div>`;
   }).join('')}</div>`;
 }
 function fold(key, title, count, inner) {
@@ -353,16 +356,16 @@ function moreView() {
 
 function render() {
   if (!S) return;
-  if (!loggedIn) { if (!$('#lu')) $('#app').innerHTML = loginView(); $('#nav') && $('#nav').remove(); return; }
+  if (!loggedIn) { if (!$('#lu')) { lastHTML = ''; $('#app').innerHTML = loginView(); } $('#nav') && $('#nav').remove(); return; }
   document.querySelectorAll('details[data-k]').forEach(d => { d.open ? FOLDS.add(d.dataset.k) : FOLDS.delete(d.dataset.k); });
   const y = window.scrollY, n = new Date();
   const titles = { tasks: 'Задания', sched: 'Пары', done: 'Сдано', more: 'Ещё' };
   const body = { tasks: tasksView, sched: scheduleView, done: doneView, more: moreView }[tab]();
   const date = `${FULLDAYS[n.getDay()]}, ${n.getDate()} ${MONTHS_G[n.getMonth()]}`;
-  $('#app').innerHTML = `<div class="top"><div><h1>${titles[tab]}</h1><div class="date">${esc(date)}${!busy && !S.online ? ' · офлайн' : ''}</div></div>
+  const html = `<div class="top"><div><h1>${titles[tab]}</h1><div class="date">${esc(date)}${!busy && !S.online ? ' · офлайн' : ''}</div></div>
     <button class="iconbtn${busy ? ' spin' : ''}" data-act="refresh" aria-label="Обновить" ${busy ? 'disabled' : ''}>${ic('refresh')}</button></div>
     ${S.error ? `<div class="banner">${esc(S.error)}</div>` : ''}${body}`;
-  window.scrollTo(0, y);
+  if (html !== lastHTML || !$('#app').firstChild) { lastHTML = html; $('#app').innerHTML = html; window.scrollTo(0, y); }
   let nav = $('#nav');
   if (!nav) { nav = document.createElement('nav'); nav.id = 'nav'; document.body.appendChild(nav); }
   const hot = (S.data.new || []).filter(t => dlInfo(t.deadline).diff <= 1).length;
@@ -468,7 +471,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]');
   if (!b) {
     const row = e.target.closest('[data-row]');
-    if (row) { const id = row.dataset.row; OPEN.has(id) ? OPEN.delete(id) : OPEN.add(id); render(); }
+    if (row) { const id = row.dataset.row; OPEN.has(id) ? OPEN.delete(id) : OPEN.add(id); row.classList.toggle('open', OPEN.has(id)); }
     return;
   }
   if (b.disabled) return;
@@ -510,7 +513,7 @@ setInterval(() => {   // раз в минуту обновляем «через 
     const st = await B.status(); loggedIn = st.logged_in; user = st.user;
     S = await B.get_state();
     render();
-    if (loggedIn) refresh();
+    if (loggedIn) setTimeout(refresh, 700);   // даём экрану нарисоваться и поскроллиться без фоновой работы
   } catch (e) { fatal('Не удалось запустить: ' + (e && e.message || e)); }
 })();
 </script>

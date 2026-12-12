@@ -28,7 +28,7 @@
       this.store = new C.Store(this.a.storage);
       await this.store.init();
       this.online = !!this.store.cache;
-      this._resched();
+      setTimeout(() => this._resched(), 2500);   // не мешаем первой отрисовке
       return this;
     }
 
