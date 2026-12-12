@@ -93,7 +93,7 @@ const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }
   await until(() => $('nav') && /Задание hw-14771/.test(text()), 'список заданий');
   assert.ok(vault.get('student') === 'good', 'пароль ушёл в хранилище секретов');
   assert.ok(!JSON.stringify([...mem.values()]).includes('good'), 'пароль не попал в обычное хранилище');
-  assert.ok(/Просроченные · 1/.test(text()), 'просроченные свёрнуты в блок');
+  assert.ok(/Просроченные\s*1/.test(text()), 'просроченные свёрнуты в блок');
   console.log('ok: вход, задания, пароль только в secrets');
 
   // 4. открыть файл
@@ -109,7 +109,7 @@ const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }
 
   // 6. пары
   click($('[data-tab="sched"]'));
-  await until(() => /Сегодня/.test(text()) && /08:30–10:00/.test(text()) && /Иванов/.test(text()), 'расписание');
+  await until(() => /Сегодня/.test(text()) && /08:30\s*10:00/.test(text()) && /Иванов/.test(text()), 'расписание');
   console.log('ok: расписание');
 
   // 7. сдача
@@ -141,7 +141,7 @@ const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }
 
   // 9. сданные и журнал
   click($('[data-tab="done"]'));
-  await until(() => /Хорошо/.test(text()) && $('.mark') && $('.mark').textContent === '5', 'сданные работы с оценкой');
+  await until(() => /Хорошо/.test(text()) && $('.mk') && $('.mk').textContent === '5', 'сданные работы с оценкой');
   click($('[data-tab="more"]'));
   await until(() => /student/.test(text()) && /Журнал ошибок/.test(text()), 'вкладка «Ещё»');
   console.log('ok: сданные, вкладка «Ещё»');

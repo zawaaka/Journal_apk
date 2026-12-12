@@ -3,7 +3,7 @@
  *   transport  - сеть (Cronet)           storage - ключ/значение (Preferences)
  *   secrets    - get(user), set(user, pwd), remove(user)
  *   files      - save(tid, name, base64) -> {path, uri}; open(info) -> true/false
- *   openUrl(url), notify(title, text)
+ *   openUrl(url), notify(title, text), schedule(cache, settings, archived) - плановые напоминания
  */
 (function (root, factory) {
   const core = typeof require === 'function' && typeof module === 'object' ? require('./core.js') : root.JournalCore;
@@ -28,6 +28,7 @@
       this.store = new C.Store(this.a.storage);
       await this.store.init();
       this.online = !!this.store.cache;
+      this._resched();
       return this;
     }
 
@@ -102,6 +103,7 @@
         this._pruneSubs(data);
         await this._syncSubmitted();
         this.online = true; this.error = '';
+        this._resched();
       } catch (e) {
         if (e instanceof C.AuthError) { this.online = false; this.error = e.message; }
         else { this.online = false; this.error = 'Журнал недоступен, показан кэш'; this.store.log('refresh: ' + (e && e.message || e)); }
@@ -109,6 +111,15 @@
         this.busy = false;
       }
       return this.get_state();
+    }
+
+    // Перепланировать напоминания о парах и дедлайнах (не ждём, ошибки не критичны)
+    _resched() {
+      try {
+        if (!this.a.schedule || !this.store) return;
+        const p = this.a.schedule(this.store.cache, this.store.settings, this.store.state.archived);
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) { this.store.log('resched: ' + (e && e.message || e)); }
     }
 
     async _syncSubmitted() {
@@ -129,6 +140,7 @@
       const a = this.store.state.archived;
       for (const i of ids) { if (on) a[String(i)] = Date.now() / 1000; else delete a[String(i)]; }
       this.store.save();
+      this._resched();
       return this.get_state();
     }
     async mark(tid, key, value) {
@@ -150,7 +162,7 @@
       return this.get_state();
     }
     async set_pin(tid) { this.store.state.pinned = tid; this.store.save(); return this.get_state(); }
-    async set_settings(patch) { Object.assign(this.store.settings, patch); this.store.save(); return this.get_state(); }
+    async set_settings(patch) { Object.assign(this.store.settings, patch); this.store.save(); this._resched(); return this.get_state(); }
     async get_assets() { return { bg: null, font: null, mascot: {} }; }
 
     _pruneSubs(data) {

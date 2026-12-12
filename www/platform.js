@@ -4,18 +4,18 @@
   'use strict';
 
   // Подключаем плагин: сначала штатным способом, потом запасными
-  function getPlugin() {
+  function getPlugin(pluginName) {
     const C = root.Capacitor;
     const reg = (root.capacitorExports && root.capacitorExports.registerPlugin) || (C && C.registerPlugin);
-    if (reg) return reg('Cronet');
-    if (C && C.Plugins && C.Plugins.Cronet) return C.Plugins.Cronet;
+    if (reg) return reg(pluginName);
+    if (C && C.Plugins && C.Plugins[pluginName]) return C.Plugins[pluginName];
     if (C && C.nativePromise) {
-      return new Proxy({}, { get: (_, name) => opts => C.nativePromise('Cronet', String(name), opts || {}) });
+      return new Proxy({}, { get: (_, name) => opts => C.nativePromise(pluginName, String(name), opts || {}) });
     }
     return null;
   }
 
-  const P = getPlugin();
+  const P = getPlugin('Cronet');
   if (!P) {
     root.JournalPlatform = { available: false, why: 'Плагин Cronet не найден (Capacitor: ' + (root.Capacitor ? 'есть' : 'нет') + ')' };
     return;
@@ -56,8 +56,19 @@
     if (!r || !r.opened) throw new Error('Нечем открыть ссылку');
   }
 
+  // Уведомления: @capacitor/local-notifications; без плагина приложение работает без них
+  let logger = null;
+  const LN = getPlugin('LocalNotifications');
+  const notifier = LN && root.JournalNotify ? root.JournalNotify.create(LN, m => { if (logger) logger(m); }) : null;
+
   root.JournalPlatform = {
     available: true,
-    adapters: { transport, storage, secrets, files, openUrl /* notify: позже, через локальные уведомления */ },
+    notifier,
+    setLogger: fn => { logger = fn; },
+    adapters: {
+      transport, storage, secrets, files, openUrl,
+      notify: notifier ? (title, text) => { notifier.notifyNow(title, text); } : undefined,
+      schedule: notifier ? (data, settings, archived) => notifier.sync(data, settings, archived) : undefined,
+    },
   };
 })(typeof self !== 'undefined' ? self : this);
