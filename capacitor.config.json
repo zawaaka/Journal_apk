@@ -1,6 +1,6 @@
 {
   "appId": "app.journalka.test",
-  "appName": "Журналка тест",
+  "appName": "Журналка",
   "webDir": "www",
   "plugins": {
     "LocalNotifications": {

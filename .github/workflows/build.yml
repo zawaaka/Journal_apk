@@ -40,7 +40,7 @@ jobs:
       - name: Sync web assets
         run: npx cap sync android
 
-      - name: Build APK (fixed signing key)
+      - name: Build APK (signing key from secrets)
         working-directory: android
         env:
           # необязательно: свой ключ через Secrets (KS_BASE64, KS_PASS, KS_ALIAS); без них берётся scripts/journal.keystore
@@ -48,7 +48,11 @@ jobs:
           KS_PASS: ${{ secrets.KS_PASS }}
           KS_ALIAS: ${{ secrets.KS_ALIAS }}
         run: |
-          if [ -n "$KS_BASE64" ]; then echo "$KS_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"; export KS_FILE="$RUNNER_TEMP/release.keystore"; else unset KS_PASS KS_ALIAS; fi
+          if [ -n "$KS_BASE64" ]; then
+            echo "$KS_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"; export KS_FILE="$RUNNER_TEMP/release.keystore"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::Релиз без ключа подписи: добавь секреты KS_BASE64, KS_PASS, KS_ALIAS (Settings → Secrets and variables → Actions)"; exit 1
+          fi
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../Journal.apk

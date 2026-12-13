@@ -1,5 +1,6 @@
 """Запускается после `npx cap add android`: подключает Cronet и наш плагин к сгенерированному проекту."""
 import json
+import shutil
 import re
 import urllib.request
 import zipfile
@@ -93,19 +94,20 @@ if "cronet-embedded" not in src:
     assert n1 and n2, "не нашёл versionName/versionCode"
     print("версия:", ver, "code", code)
 
-    # постоянная подпись: без неё каждая сборка подписана новым debug-ключом и Android не ставит обновление поверх
+    # постоянная подпись релизов: ключ приходит из окружения (KS_FILE, KS_PASS, KS_ALIAS). Без него сборка обычная debug (для локальных проверок),
+    # а релизный workflow без ключа падает сам, см. build.yml
     sign = (
         "\n    signingConfigs {\n        journal {\n"
-        "            storeFile file(System.getenv('KS_FILE') ?: \"${rootProject.projectDir}/../scripts/journal.keystore\")\n"
-        "            storePassword System.getenv('KS_PASS') ?: 'journal-app'\n"
-        "            keyAlias System.getenv('KS_ALIAS') ?: 'journal'\n"
-        "            keyPassword System.getenv('KS_PASS') ?: 'journal-app'\n"
+        "            storeFile file(System.getenv('KS_FILE') ?: 'no-keystore')\n"
+        "            storePassword System.getenv('KS_PASS')\n"
+        "            keyAlias System.getenv('KS_ALIAS')\n"
+        "            keyPassword System.getenv('KS_PASS')\n"
         "        }\n    }\n"
     )
     assert re.search(r"^android \{", src, re.M), "не нашёл блок android"
     src = re.sub(r"^android \{", lambda m: "android {" + sign, src, count=1, flags=re.M)
     assert "buildTypes {" in src, "не нашёл buildTypes"
-    src = src.replace("buildTypes {", "buildTypes {\n        debug { signingConfig signingConfigs.journal }", 1)
+    src = src.replace("buildTypes {", "buildTypes {\n        debug { if (System.getenv('KS_FILE')) signingConfig signingConfigs.journal }", 1)
     bg.write_text(src, encoding="utf-8")
 
 # 4. FileProvider: разрешаем отдавать другим приложениям (просмотрщикам) файлы из filesDir/tasks
@@ -136,5 +138,41 @@ if "REQUEST_INSTALL_PACKAGES" not in mt:
     mt = mt.replace("<application", '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application', 1)
     mf.write_text(mt, encoding="utf-8")
     print("манифест: добавлено REQUEST_INSTALL_PACKAGES")
+
+# 7. Иконка приложения: адаптивная (Android 8+, векторная) + PNG для старых версий (assets/icons)
+res = ROOT / "android/app/src/main/res"
+XMLNS = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+(res / "drawable").mkdir(parents=True, exist_ok=True)
+(res / "drawable/ic_journal_bg.xml").write_text(
+    f'<?xml version="1.0" encoding="utf-8"?>\n<vector {XMLNS} xmlns:aapt="http://schemas.android.com/aapt"\n'
+    '    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n'
+    '    <path android:pathData="M0,0H108V108H0Z"><aapt:attr name="android:fillColor">'
+    '<gradient android:type="linear" android:startX="0" android:startY="0" android:endX="108" android:endY="108">'
+    '<item android:offset="0" android:color="#FF3A2F78"/><item android:offset="1" android:color="#FF0D0E1A"/></gradient></aapt:attr></path>\n'
+    '    <path android:fillColor="#29FF8FB8" android:pathData="M54,22a30,30 0 1,0 60,0a30,30 0 1,0 -60,0z"/>\n</vector>\n', encoding="utf-8")
+(res / "drawable/ic_journal_fg.xml").write_text(
+    f'<?xml version="1.0" encoding="utf-8"?>\n<vector {XMLNS} xmlns:aapt="http://schemas.android.com/aapt"\n'
+    '    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n'
+    '    <path android:pathData="M36,28H72A6,6 0 0 1 78,34V76A6,6 0 0 1 72,82H36A6,6 0 0 1 30,76V34A6,6 0 0 1 36,28Z"><aapt:attr name="android:fillColor">'
+    '<gradient android:type="linear" android:startX="30" android:startY="28" android:endX="78" android:endY="82">'
+    '<item android:offset="0" android:color="#FF9DB9FF"/><item android:offset="1" android:color="#FFC4A1FF"/></gradient></aapt:attr></path>\n'
+    '    <path android:fillColor="#8C6F7AD8" android:pathData="M36,28H38V82H36A6,6 0 0 1 30,76V34A6,6 0 0 1 36,28Z"/>\n'
+    '    <path android:pathData="M45,57L52,64L66,47" android:strokeColor="#FF0D1022" android:strokeWidth="5.5" android:strokeLineCap="round" android:strokeLineJoin="round"/>\n'
+    '    <path android:fillColor="#FFFF8FB8" android:pathData="M62,28H70V45L66,41L62,45Z"/>\n'
+    '    <path android:fillColor="#FFFFFFFF" android:pathData="M82,66L83.6,71.4L89,73L83.6,74.6L82,80L80.4,74.6L75,73L80.4,71.4Z"/>\n</vector>\n', encoding="utf-8")
+(res / "mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
+for name in ("ic_launcher", "ic_launcher_round"):
+    (res / f"mipmap-anydpi-v26/{name}.xml").write_text(
+        f'<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon {XMLNS}>\n'
+        '    <background android:drawable="@drawable/ic_journal_bg"/>\n    <foreground android:drawable="@drawable/ic_journal_fg"/>\n</adaptive-icon>\n', encoding="utf-8")
+# PNG для Android 7 и старше. Шаблонные картинки с тем же именем удаляем, иначе будет конфликт ресурсов (.png и .webp)
+for d in (ROOT / "assets/icons").glob("mipmap-*"):
+    tgt = res / d.name
+    tgt.mkdir(parents=True, exist_ok=True)
+    for old in list(tgt.glob("ic_launcher*.png")) + list(tgt.glob("ic_launcher*.webp")):
+        old.unlink()
+    for png in d.glob("*.png"):
+        shutil.copy(png, tgt / png.name)
+print("иконка приложения обновлена")
 
 print("patched:", PKG_DIR)

@@ -362,7 +362,7 @@ function moreView() {
     <button class="next" data-tab="settings" style="margin-top:12px"><div style="min-width:0"><div class="nn">Настройки</div><div class="nt">Тема, уведомления, обновление данных</div></div><div class="nb">${ic('chev')}</div></button>
     <h2>Приложение</h2>
     <div class="card">
-      <div class="set"><div><div class="title" style="margin:0">Версия ${esc(APPVER || '—')}</div><div class="sub">${UPD ? 'Доступна новая: ' + esc(UPD.version) : 'Обновления берутся с GitHub'}</div></div>
+      <div class="set"><div><div class="title" style="margin:0">Версия ${esc(APPVER || '—')}</div><div class="sub">${UPD ? 'Доступна новая: ' + esc(UPD.version) : 'Источник: ' + esc((window.JournalPlatform.updater || {}).repo || 'не задан')}</div></div>
         <button class="sm ${UPD ? 'pri' : ''}" data-act="${UPD ? 'updopen' : 'updcheck'}" ${updBusy ? 'disabled' : ''}>${UPD ? 'Обновить' : updBusy ? 'Проверяю…' : 'Проверить'}</button></div>
       <div class="set"><div><div class="title" style="margin:0">Проверять при запуске</div><div class="sub">Не чаще раза в 6 часов</div></div>
         <button class="sw${st.auto_update !== false ? ' on' : ''}" data-act="togupd" role="switch" aria-checked="${st.auto_update !== false}" aria-label="Автопроверка обновлений"></button></div>
@@ -543,7 +543,7 @@ async function checkUpdate(manual) {
   try { r = await u.check(); } finally { updBusy = false; }
   B.store.settings.upd_ts = Date.now() / 1000; B.store.save();
   if (r.ok) UPD = r.new ? r : null;
-  if (manual) toast(r.ok ? { ok: true, msg: r.new ? 'Найдена версия ' + r.version : 'У тебя последняя версия' } : { ok: false, msg: r.msg });
+  if (manual) toast(r.ok ? { ok: true, msg: r.new ? 'Найдена версия ' + r.version : r.none ? 'В релизах репозитория нет файла Journal.apk' : 'У тебя последняя версия' } : { ok: false, msg: r.msg });
   render();
 }
 

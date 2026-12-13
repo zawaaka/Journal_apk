@@ -26,6 +26,7 @@ assert.strictEqual(U.pick([evil], '1.0.0', R), null, 'ссылка только 
   assert.ok(r.ok && r.started && seen === 1 && calls.join() === 'dl:abc,off');
   c = await U.create(tr([rel('v1.0.0')]), native, R).check(); assert.ok(c.ok && !c.new && calls.includes('clear'), 'актуальная версия: чистим скачанное');
   c = await U.create({ request: async () => ({ status: 403, body: '' }) }, native, R).check(); assert.ok(!c.ok && /ограничил/.test(c.msg));
+  c = await U.create({ request: async () => ({ status: 404, body: '' }) }, native, R).check(); assert.ok(!c.ok && /404/.test(c.msg) && /публичным/.test(c.msg));
   c = await U.create({ request: async () => { throw new Error('x'); } }, native, R).check(); assert.ok(!c.ok && /GitHub/.test(c.msg));
   c = await U.create(tr([]), null, R).check(); assert.ok(c.off);
   const bad = await U.create(tr([]), Object.assign({}, native, { downloadApk: async () => { throw new Error('контрольная сумма не совпала'); } }), R).install({ url: 'x' });

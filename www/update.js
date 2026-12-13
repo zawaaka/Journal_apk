@@ -66,11 +66,13 @@
           headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Journal-updater' },
         });
       } catch (e) { return { ok: false, current: cur, msg: 'Не получилось связаться с GitHub' }; }
-      if (!res || res.status !== 200) return { ok: false, current: cur, msg: res && res.status === 403 ? 'GitHub временно ограничил запросы, попробуй позже' : 'GitHub ответил ошибкой ' + (res && res.status) };
+      if (!res || res.status !== 200) return { ok: false, current: cur, msg: res && res.status === 403 ? 'GitHub временно ограничил запросы, попробуй позже'
+        : res && res.status === 404 ? `Репозиторий ${repo} не найден или закрыт (404). Автообновление работает только с публичным репозиторием, проверь REPO в update.js`
+        : 'GitHub ответил ошибкой ' + (res && res.status) };
       let list;
       try { list = JSON.parse(res.body); } catch (e) { return { ok: false, current: cur, msg: 'Непонятный ответ GitHub' }; }
       const p = pick(list, cur, repo);
-      if (!p) return { ok: true, new: false, current: cur };
+      if (!p) return { ok: true, new: false, current: cur, none: true };
       if (!p.new) { native.clearUpdates().catch(() => {}); return { ok: true, new: false, current: cur, version: p.version }; }
       return Object.assign({ ok: true, current: cur }, p);
     }
@@ -81,7 +83,10 @@
       try {
         if (onProgress && native.onProgress) off = native.onProgress(onProgress);
         await native.downloadApk({ url: rel.url, sha256: rel.sha256 || '' });
-      } catch (e) { return { ok: false, msg: (e && e.message) || 'Не вышло скачать обновление' }; }
+      } catch (e) {
+        const m = (e && e.message) || 'Не вышло скачать обновление';
+        return { ok: false, msg: /404/.test(m) ? `Файл не найден (404): ${rel.url}` : m };
+      }
       finally { if (off) off(); }
       try {
         const r = await native.installApk();
@@ -93,7 +98,7 @@
       try { const r = await native.installApk(); return { ok: true, needPermission: !!(r && r.needPermission), started: !!(r && r.started) }; }
       catch (e) { return { ok: false, msg: (e && e.message) || 'Файл обновления не найден, скачай заново' }; }
     }
-    return { enabled, current, check, install, installDownloaded };
+    return { enabled, repo, current, check, install, installDownloaded };
   }
 
   return { REPO, ASSET, CHECK_EVERY, ver, cmp, pick, create };
