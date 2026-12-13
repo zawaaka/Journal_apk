@@ -6,7 +6,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const REPO = 'zawaaka/Journal_apk';   // «владелец/репозиторий»; пусто = автообновление выключено
+  const REPO = 'zawaaka/Journal_App';   // «владелец/репозиторий»; пусто = автообновление выключено
   const ASSET = 'Journal.apk';
   const CHECK_EVERY = 6 * 3600;         // автопроверка не чаще раза в 6 часов, секунд
 
